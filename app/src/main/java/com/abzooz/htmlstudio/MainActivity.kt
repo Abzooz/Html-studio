@@ -2,6 +2,7 @@ package com.abzooz.htmlstudio
 
 import android.net.Uri
 import android.os.Bundle
+import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
@@ -26,6 +27,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextField
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -39,17 +41,40 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import java.io.BufferedReader
 import java.io.InputStreamReader
+import org.json.JSONObject
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
             MaterialTheme {
-                Surface(modifier = Modifier.fillMaxSize()) {
-                    HtmlStudioHome()
-                }
+                Surface(modifier = Modifier.fillMaxSize()) { HtmlStudioHome() }
             }
         }
+    }
+}
+
+private data class SelectedElement(
+    val tag: String,
+    val text: String,
+    val color: String,
+    val backgroundColor: String,
+    val fontSize: String
+)
+
+private class HtmlStudioBridge(private val onSelected: (SelectedElement) -> Unit) {
+    @JavascriptInterface
+    fun onElementSelected(json: String) {
+        try {
+            val item = JSONObject(json)
+            onSelected(SelectedElement(
+                item.optString("tag"),
+                item.optString("text"),
+                item.optString("color"),
+                item.optString("backgroundColor"),
+                item.optString("fontSize")
+            ))
+        } catch (_: Exception) { }
     }
 }
 
@@ -61,10 +86,12 @@ private fun HtmlStudioHome() {
     var pageHtml by remember { mutableStateOf<String?>(null) }
     var showSource by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var selectedElement by remember { mutableStateOf<SelectedElement?>(null) }
+    var colorValue by remember { mutableStateOf("#7c3aed") }
+    var fontSizeValue by remember { mutableStateOf("16") }
+    var activeWebView by remember { mutableStateOf<WebView?>(null) }
 
-    val openHtml = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri: Uri? ->
+    val openHtml = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) {
             try {
                 val html = context.contentResolver.openInputStream(uri)?.use { input ->
@@ -73,6 +100,7 @@ private fun HtmlStudioHome() {
                 pageHtml = html
                 pageName = uri.lastPathSegment?.substringAfterLast('/') ?: "HTML file"
                 showSource = false
+                selectedElement = null
                 errorMessage = null
             } catch (exception: Exception) {
                 errorMessage = exception.localizedMessage ?: "حدث خطأ أثناء فتح الملف"
@@ -80,41 +108,27 @@ private fun HtmlStudioHome() {
         }
     }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("HTML Studio") },
-                actions = {
-                    if (pageHtml != null) {
-                        androidx.compose.material3.IconButton(
-                            onClick = { showSource = !showSource }
-                        ) {
-                            androidx.compose.material3.Icon(
-                                imageVector = if (showSource) Icons.Default.Visibility else Icons.Default.Code,
-                                contentDescription = if (showSource) "Preview" else "Source"
-                            )
-                        }
-                    }
+    Scaffold(topBar = {
+        TopAppBar(title = { Text("HTML Studio") }, actions = {
+            if (pageHtml != null) {
+                androidx.compose.material3.IconButton(onClick = { showSource = !showSource }) {
+                    androidx.compose.material3.Icon(
+                        imageVector = if (showSource) Icons.Default.Visibility else Icons.Default.Code,
+                        contentDescription = if (showSource) "Preview" else "Source"
+                    )
                 }
-            )
-        }
-    ) { padding ->
+            }
+        })
+    }) { padding ->
         Column(
             modifier = Modifier.fillMaxSize().padding(padding).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             if (pageHtml == null) {
-                Box(
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                    contentAlignment = Alignment.Center
-                ) {
+                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text("محرر HTML بصري", style = MaterialTheme.typography.headlineSmall)
-                        Text(
-                            "افتح صفحة HTML محلية لبدء العمل عليها.",
-                            modifier = Modifier.padding(top = 8.dp),
-                            style = MaterialTheme.typography.bodyMedium
-                        )
+                        Text("افتح صفحة HTML محلية لبدء العمل عليها.", modifier = Modifier.padding(top = 8.dp))
                         Button(
                             onClick = { openHtml.launch(arrayOf("text/html", "application/xhtml+xml", "text/plain")) },
                             modifier = Modifier.padding(top = 20.dp)
@@ -133,48 +147,76 @@ private fun HtmlStudioHome() {
                         Text("فتح ملف آخر")
                     }
                 }
-                Card(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                if (!showSource) {
+                    Card(Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                selectedElement?.let { "العنصر المحدد: <${it.tag}>" }
+                                    ?: "اضغط على أي عنصر داخل الصفحة لتحديده",
+                                style = MaterialTheme.typography.titleSmall
+                            )
+                            selectedElement?.let { item ->
+                                if (item.text.isNotBlank()) Text(item.text, style = MaterialTheme.typography.bodySmall, maxLines = 2)
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    TextField(colorValue, { colorValue = it }, label = { Text("لون النص") }, modifier = Modifier.weight(1f), singleLine = true)
+                                    TextField(fontSizeValue, { fontSizeValue = it }, label = { Text("الحجم px") }, modifier = Modifier.weight(1f), singleLine = true)
+                                }
+                                Button(onClick = {
+                                    val safeColor = JSONObject.quote(colorValue)
+                                    val safeSize = fontSizeValue.filter { it.isDigit() || it == '.' }
+                                    activeWebView?.evaluateJavascript(
+                                        "if(window.__htmlStudioSelected){window.__htmlStudioSelected.style.color=$safeColor;window.__htmlStudioSelected.style.fontSize=${JSONObject.quote(safeSize + "px")};}",
+                                        null
+                                    )
+                                }) { Text("تطبيق التعديلات") }
+                            }
+                        }
+                    }
+                }
+                Card(Modifier.weight(1f).fillMaxWidth()) {
                     if (showSource) {
                         androidx.compose.foundation.text.selection.SelectionContainer {
-                            Text(
-                                text = pageHtml.orEmpty(),
-                                modifier = Modifier.fillMaxSize().padding(12.dp),
-                                style = MaterialTheme.typography.bodySmall
-                            )
+                            Text(pageHtml.orEmpty(), Modifier.fillMaxSize().padding(12.dp), style = MaterialTheme.typography.bodySmall)
                         }
                     } else {
                         AndroidView(
                             modifier = Modifier.fillMaxSize(),
                             factory = { viewContext ->
                                 WebView(viewContext).apply {
-                                    webViewClient = WebViewClient()
+                                    activeWebView = this
+                                    webViewClient = object : WebViewClient() {
+                                        override fun onPageFinished(view: WebView, url: String) {
+                                            super.onPageFinished(view, url)
+                                            val script = viewContext.assets.open("editor.js").bufferedReader().use { it.readText() }
+                                            view.evaluateJavascript(script, null)
+                                        }
+                                    }
                                     settings.javaScriptEnabled = true
                                     settings.domStorageEnabled = true
                                     settings.allowFileAccess = false
                                     settings.allowContentAccess = true
+                                    addJavascriptInterface(HtmlStudioBridge { item ->
+                                        post {
+                                            selectedElement = item
+                                            colorValue = item.color
+                                            fontSizeValue = item.fontSize.removeSuffix("px")
+                                        }
+                                    }, "AndroidHtmlStudio")
                                 }
                             },
                             update = { webView ->
                                 val html = pageHtml.orEmpty()
                                 if (webView.tag != html) {
                                     webView.tag = html
-                                    webView.loadDataWithBaseURL(
-                                        "https://html-studio.local/",
-                                        html,
-                                        "text/html",
-                                        "UTF-8",
-                                        null
-                                    )
+                                    selectedElement = null
+                                    webView.loadDataWithBaseURL("https://html-studio.local/", html, "text/html", "UTF-8", null)
                                 }
                             }
                         )
                     }
                 }
             }
-
-            errorMessage?.let { message ->
-                Text(message, color = MaterialTheme.colorScheme.error)
-            }
+            errorMessage?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         }
     }
 }
