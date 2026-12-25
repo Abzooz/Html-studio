@@ -104,6 +104,7 @@ private fun HtmlStudioHome() {
     var paddingValue by remember { mutableStateOf("0px") }
     var imageSourceValue by remember { mutableStateOf("") }
     var activeWebView by remember { mutableStateOf<WebView?>(null) }
+    var exportToSave by remember { mutableStateOf("") }
 
     val saveHtml = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("text/html")
@@ -111,7 +112,7 @@ private fun HtmlStudioHome() {
         if (uri != null) {
             try {
                 context.contentResolver.openOutputStream(uri)?.use { output ->
-                    output.write(pageHtml.orEmpty().toByteArray(Charsets.UTF_8))
+                    output.write(exportToSave.toByteArray(Charsets.UTF_8))
                 } ?: error("تعذّر إنشاء الملف")
                 errorMessage = "تم حفظ نسخة HTML"
             } catch (exception: Exception) {
@@ -199,6 +200,7 @@ private fun HtmlStudioHome() {
                     Button(onClick = {
                         refreshHtml { html ->
                             pageHtml = html
+                            exportToSave = html
                             saveHtml.launch((pageName ?: "page.html").substringBeforeLast('.') + "-edited.html")
                         }
                     }) {
