@@ -2,8 +2,8 @@ package com.abzooz.htmlstudio
 
 import android.net.Uri
 import android.os.Bundle
-import.webkit.WebView
-import.webkit.WebViewClient
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
