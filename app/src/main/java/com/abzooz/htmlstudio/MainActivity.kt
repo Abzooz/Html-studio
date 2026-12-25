@@ -16,9 +16,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -42,6 +45,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import org.json.JSONObject
+import org.json.JSONTokener
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -59,7 +63,10 @@ private data class SelectedElement(
     val text: String,
     val color: String,
     val backgroundColor: String,
-    val fontSize: String
+    val fontSize: String,
+    val borderRadius: String,
+    val padding: String,
+    val imageSource: String
 )
 
 private class HtmlStudioBridge(private val onSelected: (SelectedElement) -> Unit) {
@@ -72,7 +79,10 @@ private class HtmlStudioBridge(private val onSelected: (SelectedElement) -> Unit
                 item.optString("text"),
                 item.optString("color"),
                 item.optString("backgroundColor"),
-                item.optString("fontSize")
+                item.optString("fontSize"),
+                item.optString("borderRadius"),
+                item.optString("padding"),
+                item.optString("src")
             ))
         } catch (_: Exception) { }
     }
@@ -87,9 +97,44 @@ private fun HtmlStudioHome() {
     var showSource by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var selectedElement by remember { mutableStateOf<SelectedElement?>(null) }
-    var colorValue by remember { mutableStateOf("#7c3aed") }
+    var colorValue by remember { mutableStateOf("#222222") }
+    var backgroundValue by remember { mutableStateOf("transparent") }
     var fontSizeValue by remember { mutableStateOf("16") }
+    var radiusValue by remember { mutableStateOf("0px") }
+    var paddingValue by remember { mutableStateOf("0px") }
+    var imageSourceValue by remember { mutableStateOf("") }
     var activeWebView by remember { mutableStateOf<WebView?>(null) }
+
+    val saveHtml = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("text/html")
+    ) { uri: Uri? ->
+        if (uri != null) {
+            try {
+                context.contentResolver.openOutputStream(uri)?.use { output ->
+                    output.write(pageHtml.orEmpty().toByteArray(Charsets.UTF_8))
+                } ?: error("تعذّر إنشاء الملف")
+                errorMessage = "تم حفظ نسخة HTML"
+            } catch (exception: Exception) {
+                errorMessage = exception.localizedMessage ?: "فشل حفظ الملف"
+            }
+        }
+    }
+
+    fun refreshHtml(onReady: (String) -> Unit) {
+        val webView = activeWebView
+        if (webView == null || showSource) {
+            onReady(pageHtml.orEmpty())
+            return
+        }
+        webView.evaluateJavascript("window.HtmlStudioEditor ? window.HtmlStudioEditor.exportHtml() : document.documentElement.outerHTML") { encoded ->
+            try {
+                val html = JSONTokener(encoded).nextValue() as? String
+                onReady(html ?: pageHtml.orEmpty())
+            } catch (_: Exception) {
+                onReady(pageHtml.orEmpty())
+            }
+        }
+    }
 
     val openHtml = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) {
@@ -111,7 +156,10 @@ private fun HtmlStudioHome() {
     Scaffold(topBar = {
         TopAppBar(title = { Text("HTML Studio") }, actions = {
             if (pageHtml != null) {
-                androidx.compose.material3.IconButton(onClick = { showSource = !showSource }) {
+                androidx.compose.material3.IconButton(onClick = {
+                    if (showSource) showSource = false
+                    else refreshHtml { html -> pageHtml = html; showSource = true }
+                }) {
                     androidx.compose.material3.Icon(
                         imageVector = if (showSource) Icons.Default.Visibility else Icons.Default.Code,
                         contentDescription = if (showSource) "Preview" else "Source"
@@ -142,37 +190,72 @@ private fun HtmlStudioHome() {
                 Text(pageName ?: "HTML file", style = MaterialTheme.typography.titleMedium)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = { showSource = false }) { Text("المعاينة") }
-                    Button(onClick = { showSource = true }) { Text("الكود") }
+                    Button(onClick = {
+                        refreshHtml { html -> pageHtml = html; showSource = true }
+                    }) { Text("الكود") }
                     Button(onClick = { openHtml.launch(arrayOf("text/html", "application/xhtml+xml", "text/plain")) }) {
                         Text("فتح ملف آخر")
                     }
+                    Button(onClick = {
+                        refreshHtml { html ->
+                            pageHtml = html
+                            saveHtml.launch((pageName ?: "page.html").substringBeforeLast('.') + "-edited.html")
+                        }
+                    }) {
+                        androidx.compose.material3.Icon(Icons.Default.Save, contentDescription = null)
+                    }
                 }
+
                 if (!showSource) {
                     Card(Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Column(
+                            Modifier.fillMaxWidth().padding(10.dp).verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(7.dp)
+                        ) {
                             Text(
                                 selectedElement?.let { "العنصر المحدد: <${it.tag}>" }
-                                    ?: "اضغط على أي عنصر داخل الصفحة لتحديده",
+                                    ?: "اضغط على عنصر داخل الصفحة لتحديده",
                                 style = MaterialTheme.typography.titleSmall
                             )
                             selectedElement?.let { item ->
                                 if (item.text.isNotBlank()) Text(item.text, style = MaterialTheme.typography.bodySmall, maxLines = 2)
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     TextField(colorValue, { colorValue = it }, label = { Text("لون النص") }, modifier = Modifier.weight(1f), singleLine = true)
+                                    TextField(backgroundValue, { backgroundValue = it }, label = { Text("لون الخلفية") }, modifier = Modifier.weight(1f), singleLine = true)
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     TextField(fontSizeValue, { fontSizeValue = it }, label = { Text("الحجم px") }, modifier = Modifier.weight(1f), singleLine = true)
+                                    TextField(radiusValue, { radiusValue = it }, label = { Text("استدارة") }, modifier = Modifier.weight(1f), singleLine = true)
+                                }
+                                TextField(paddingValue, { paddingValue = it }, label = { Text("المسافة الداخلية CSS") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                                if (item.tag == "img") {
+                                    TextField(imageSourceValue, { imageSourceValue = it }, label = { Text("رابط/مسار الصورة") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
                                 }
                                 Button(onClick = {
-                                    val safeColor = JSONObject.quote(colorValue)
                                     val safeSize = fontSizeValue.filter { it.isDigit() || it == '.' }
-                                    activeWebView?.evaluateJavascript(
-                                        "if(window.__htmlStudioSelected){window.__htmlStudioSelected.style.color=$safeColor;window.__htmlStudioSelected.style.fontSize=${JSONObject.quote(safeSize + "px")};}",
-                                        null
-                                    )
+                                    val safeRadius = radiusValue.trim()
+                                    val safePadding = paddingValue.trim()
+                                    val styles = JSONObject().apply {
+                                        put("color", colorValue)
+                                        put("backgroundColor", backgroundValue)
+                                        if (safeSize.isNotEmpty()) put("fontSize", safeSize + "px")
+                                        if (safeRadius.isNotEmpty()) put("borderRadius", safeRadius)
+                                        if (safePadding.isNotEmpty()) put("padding", safePadding)
+                                    }
+                                    val script = "window.HtmlStudioEditor && window.HtmlStudioEditor.apply($styles);"
+                                    activeWebView?.evaluateJavascript(script, null)
+                                    if (item.tag == "img" && imageSourceValue.isNotBlank()) {
+                                        activeWebView?.evaluateJavascript(
+                                            "window.HtmlStudioEditor && window.HtmlStudioEditor.setImageSource(${JSONObject.quote(imageSourceValue)});",
+                                            null
+                                        )
+                                    }
                                 }) { Text("تطبيق التعديلات") }
                             }
                         }
                     }
                 }
+
                 Card(Modifier.weight(1f).fillMaxWidth()) {
                     if (showSource) {
                         androidx.compose.foundation.text.selection.SelectionContainer {
@@ -199,7 +282,11 @@ private fun HtmlStudioHome() {
                                         post {
                                             selectedElement = item
                                             colorValue = item.color
+                                            backgroundValue = item.backgroundColor
                                             fontSizeValue = item.fontSize.removeSuffix("px")
+                                            radiusValue = item.borderRadius
+                                            paddingValue = item.padding
+                                            imageSourceValue = item.imageSource
                                         }
                                     }, "AndroidHtmlStudio")
                                 }
